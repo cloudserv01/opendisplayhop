@@ -1,0 +1,14 @@
+dist/
+bin/
+obj/
+*.log
+*.zip
+config.json
+.env*
+*.key
+*.pem
+*.db
+*.kdbx
+.vs/
+.vscode/
+Thumbs.db
