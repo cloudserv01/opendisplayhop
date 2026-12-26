@@ -19,8 +19,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("OpenDisplayHop")]
 [assembly: AssemblyProduct("OpenDisplayHop")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 static class Native
 {
@@ -214,11 +214,11 @@ static class Art
             for (; ; px *= 0.94f) using (Font t = new Font("Segoe UI Semibold", px, GraphicsUnit.Pixel)) { if (px > 7 && g.MeasureString(s, t, 9999, f).Width > r.Width) continue; g.DrawString(s, t, b, r, f); return; }
         }
     }
-    public const int W = 158, H = 40, Pad = 7, Note = 26;
-    // pos: 0 = first computer, 1 = second. busy: 0..1 sweep, or -1.
-    public static Bitmap Switch(Theme t, Settings s, double pos, double hot, double busy, string note, float k)
+    public const int W = 158, H = 40, Pad = 7, Note = 26, Bar = 28, TrackX = 28, TrackW = 86;
+    // pos: 0 = first computer, 1 = second. busy: 0..1 sweep, or -1. light: brightness 0..100, -1 = not answering, -2 = no slider.
+    public static Bitmap Switch(Theme t, Settings s, double pos, double hot, double busy, string note, float k, int light)
     {
-        int w = (int)Math.Ceiling((W + 2 * Pad) * k), h = (int)Math.Ceiling((H + 2 * Pad + Note) * k); Bitmap m = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        int w = (int)Math.Ceiling((W + 2 * Pad) * k), h = (int)Math.Ceiling((H + 2 * Pad + Note + Bar) * k); Bitmap m = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
         using (Graphics g = Graphics.FromImage(m))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.TextRenderingHint = TextRenderingHint.AntiAlias; g.ScaleTransform(k, k); g.TranslateTransform(Pad, Pad + Note);
@@ -240,6 +240,18 @@ static class Art
             {
                 double on = i == 0 ? 1 - pos : pos; Color c = Mix(Color.FromArgb(150, t.Text), Ink(act), on); float bx = 3 + i * (W / 2f - 3);
                 Screen(g, new RectangleF(bx + 9, H / 2f - 6.5f, 14, 14), c); Label(g, i == 0 ? s.NameA : s.NameB, new RectangleF(bx + 26, 0, kw - 34, H - 1), 12.5f, c);
+            }
+            if (light > -2)
+            {
+                RectangleF r = new RectangleF(0, H + 7, W, Bar - 6); float cy = r.Y + r.Height / 2; Color dim = Color.FromArgb(70, t.Text);
+                using (GraphicsPath q = Round(r, 99)) using (SolidBrush b = new SolidBrush(t.Back)) using (Pen p = new Pen(Color.FromArgb(110, Mix(act, t.Text, 0.15)), 1f)) { g.FillPath(b, q); g.DrawPath(p, q); }
+                if (light < 0) Label(g, "Waiting for the monitor", new RectangleF(10, r.Y, W - 20, r.Height - 1), 10.5f, Color.FromArgb(170, t.Text));
+                else
+                {
+                    using (SolidBrush b = new SolidBrush(t.Text)) using (Pen p = new Pen(t.Text, 1.2f)) { g.FillEllipse(b, 11.5f, cy - 2.5f, 5, 5); for (int i = 0; i < 8; i++) { double z = i * Math.PI / 4; float cx = (float)Math.Cos(z), sy = (float)Math.Sin(z); g.DrawLine(p, 14 + cx * 4.2f, cy + sy * 4.2f, 14 + cx * 6f, cy + sy * 6f); } }
+                    float x2 = TrackX + TrackW * light / 100f; using (Pen a = new Pen(dim, 4)) using (Pen b = new Pen(act, 4)) { a.StartCap = a.EndCap = b.StartCap = b.EndCap = LineCap.Round; g.DrawLine(a, TrackX, cy, TrackX + TrackW, cy); if (light > 0) g.DrawLine(b, TrackX, cy, x2, cy); }
+                    using (SolidBrush b = new SolidBrush(t.Text)) g.FillEllipse(b, x2 - 5, cy - 5, 10, 10); Label(g, light + "%", new RectangleF(TrackX + TrackW + 7, r.Y, W - TrackX - TrackW - 12, r.Height - 1), 10.5f, t.Text);
+                }
             }
             if (!string.IsNullOrEmpty(note))
             {
@@ -280,7 +292,7 @@ class Widget : Form
         IntPtr dc = Native.GetDC(IntPtr.Zero); dpi = Native.GetDeviceCaps(dc, 88) / 96f; Native.ReleaseDC(IntPtr.Zero, dc); k = dpi * s.Size / 100f;
         inbox = new Inbox(msg, Command); menu.Opening += delegate { BuildMenu(); Light(-1); }; tray.ContextMenuStrip = menu; tray.MouseClick += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { if (cfg.Docked) Pop(); else Dock(true); } };
         menu.BackColor = Color.FromArgb(28, 26, 34); menu.ForeColor = Color.White; menu.Renderer = new Dark(); menu.ShowImageMargin = true;
-        away.Interval = 100; away.Tick += delegate { Away(); }; frame.Interval = 16; frame.Tick += delegate { Step(); }; poll.Interval = 1500; poll.Tick += delegate { Check(); }; SystemEvents.DisplaySettingsChanged += Changed;
+        away.Interval = 100; away.Tick += delegate { Away(); }; frame.Interval = 16; frame.Tick += delegate { Step(); }; poll.Interval = 1500; poll.Tick += delegate { Check(); if (here && !busy && bright < 0 && tries > 0) { tries--; Light(-1); } }; SystemEvents.DisplaySettingsChanged += Changed;
         here = Shared.Here(cfg.Monitor); pos = Target(); SetTray(); tray.Visible = true; poll.Start(); if (cfg.Monitor == "") Learn();
     }
     readonly float dpi;
@@ -295,7 +307,7 @@ class Widget : Form
     string Mine { get { return cfg.Side == "b" ? cfg.NameB : cfg.NameA; } }
 
     void Changed(object o, EventArgs e) { if (IsHandleCreated) BeginInvoke((MethodInvoker)delegate { Check(); Place(); Draw(); if (cfg.Monitor == "") Learn(); }); }
-    void Check() { bool h = Shared.Here(cfg.Monitor); if (h && !busy) { string m = Shared.Mode(cfg.Monitor); if (m != null && (m != cfg.Mode || cfg.Away)) { cfg.Mode = m; cfg.Away = false; cfg.Save(); } else if (m == null && (!here || cfg.Away)) Shared.Attach(cfg.Monitor, cfg.Mode); } if (h == here) { if (Visible) Layer(); return; } here = h; bright = -1; Light(-1); SetTray(); if (!busy) Say("On " + (OnB ? cfg.NameB : cfg.NameA), 3); Run(); }
+    void Check() { bool h = Shared.Here(cfg.Monitor); if (h && !busy) { string m = Shared.Mode(cfg.Monitor); if (m != null && (m != cfg.Mode || cfg.Away)) { cfg.Mode = m; cfg.Away = false; cfg.Save(); } else if (m == null && (!here || cfg.Away)) Shared.Attach(cfg.Monitor, cfg.Mode); } if (h == here) { if (Visible) Layer(); return; } here = h; bright = -1; tries = 8; Light(-1); SetTray(); if (!busy) Say("On " + (OnB ? cfg.NameB : cfg.NameA), 3); Run(); }
     void Learn()
     {
         ThreadPool.QueueUserWorkItem(delegate
@@ -330,7 +342,7 @@ class Widget : Form
                 end = other + " did not answer"; RunCommand(helper);
                 for (int i = 0; i < 160; i++) { if (Shared.Here(id)) { Thread.Sleep(700); Shared.Attach(id, mode); end = "On " + mine; break; } Thread.Sleep(250); }
             }
-            try { BeginInvoke((MethodInvoker)delegate { busy = false; here = Shared.Here(cfg.Monitor); Light(-1); SetTray(); Say(end, 5); Run(); }); } catch (InvalidOperationException) { }
+            try { BeginInvoke((MethodInvoker)delegate { busy = false; here = Shared.Here(cfg.Monitor); bright = -1; tries = 8; Light(-1); SetTray(); Say(end, 5); Run(); }); } catch (InvalidOperationException) { }
         });
     }
     // Optional commands from settings.ini, for displays that do not accept input commands or that need the other computer's help.
@@ -340,7 +352,7 @@ class Widget : Form
     }
 
     // ---- brightness ----
-    int bright = -1, want = -1; bool lighting;
+    int bright = -1, want = -1, tries = 8; bool lighting, sliding; // right after a switch the monitor needs a moment, so reading is retried
     // Sets the brightness, or only reads it with -1. Fast changes are combined, so the wheel stays smooth.
     public void Light(int p)
     {
@@ -349,9 +361,12 @@ class Widget : Form
         ThreadPool.QueueUserWorkItem(delegate
         {
             int got = Shared.Bright(id, set);
-            try { BeginInvoke((MethodInvoker)delegate { lighting = false; if (want >= 0) { int w = want; Light(w); return; } bright = got; if (set >= 0 && got < 0) Say("The monitor did not answer", 4); }); } catch (InvalidOperationException) { }
+            try { BeginInvoke((MethodInvoker)delegate { lighting = false; if (want >= 0) { int w = want; Light(w); return; } bright = got; Run(); if (set >= 0 && got < 0) Say("The monitor did not answer", 4); }); } catch (InvalidOperationException) { }
         });
     }
+    int Lit { get { return !here || busy || (bright < 0 && tries == 0) ? -2 : bright; } } // no slider if the monitor never answers
+    bool OnBar(Point p) { return Lit > -2 && p.Y >= (Art.Pad + Art.Note + Art.H + 5) * k; }
+    void Slide(Point p) { int v = (int)Math.Round(((p.X / k - Art.Pad - Art.TrackX) / Art.TrackW) * 100); v = Math.Max(0, Math.Min(100, v)); if (bright >= 0 && v != bright) Light(v); }
     protected override void OnMouseWheel(MouseEventArgs e) { if (e.Delta == 0) return; if (bright < 0) Light(-1); else Light(Math.Max(0, bright + (e.Delta > 0 ? 5 : -5))); }
 
     void Command(int c) { if (c == 1) Quit(); else if (c == 2) Dock(false); else if (c == 3) Dock(true); else if (c == 4) Hop(); else if (c == 5) { Settings s = Settings.Load(); cfg = s; Restyle(); if (cfg.Monitor == "") Learn(); } else if (c == 6) Light(-1); }
@@ -365,18 +380,18 @@ class Widget : Form
     void Pop()
     {
         if (popup) { Unpop(); return; } if ((DateTime.UtcNow - closed).TotalMilliseconds < 350) return;
-        Point p = Cursor.Position; Rectangle a = Screen.FromPoint(p).WorkingArea; popup = true; popX = Math.Max(a.Left, Math.Min(a.Right - Wd, p.X - Wd / 2)); popY = Math.Max(a.Top, Math.Min(a.Bottom - Ht, p.Y - Ht)); popEnd = DateTime.UtcNow.AddSeconds(5);
+        Point p = Cursor.Position; Rectangle a = Screen.FromPoint(p).WorkingArea; popup = true; popX = Math.Max(a.Left, Math.Min(a.Right - Wd, p.X - Wd / 2)); popY = Math.Max(a.Top, Math.Min(a.Bottom - Ht, p.Y - Ht)); popEnd = DateTime.UtcNow.AddSeconds(5); tries = 8; Light(-1);
         Check(); pos = Target(); if (!Visible) Show(); Draw(); Layer(); away.Start();
     }
     void Unpop() { popup = false; away.Stop(); closed = DateTime.UtcNow; note = busy ? note : ""; if (cfg.Docked) Hide(); }
     void Away()
     {
-        DateTime n = DateTime.UtcNow; if (!popup) { away.Stop(); return; } bool over = Bounds2.Contains(Cursor.Position); if (menu.Visible || busy || over || note != "") { if (popEnd < n.AddSeconds(1.5)) popEnd = n.AddSeconds(1.5); }
-        if (n > popEnd || (!over && !menu.Visible && Control.MouseButtons != MouseButtons.None)) Unpop();
+        DateTime n = DateTime.UtcNow; if (!popup) { away.Stop(); return; } bool over = Bounds2.Contains(Cursor.Position); if (menu.Visible || busy || over || sliding || note != "") { if (popEnd < n.AddSeconds(1.5)) popEnd = n.AddSeconds(1.5); }
+        if (n > popEnd || (!over && !sliding && !menu.Visible && Control.MouseButtons != MouseButtons.None)) Unpop();
     }
 
     // ---- window ----
-    int Wd { get { return (int)Math.Ceiling((Art.W + 2 * Art.Pad) * k); } } int Ht { get { return (int)Math.Ceiling((Art.H + 2 * Art.Pad + Art.Note) * k); } }
+    int Wd { get { return (int)Math.Ceiling((Art.W + 2 * Art.Pad) * k); } } int Ht { get { return (int)Math.Ceiling((Art.H + 2 * Art.Pad + Art.Note + Art.Bar) * k); } }
     void Place()
     {
         Rectangle r = Screen.PrimaryScreen.WorkingArea; if (cfg.X == int.MinValue) { cfg.X = r.Right - Wd - (int)(12 * k); cfg.Y = r.Bottom - Ht - (int)(6 * k); }
@@ -397,11 +412,11 @@ class Widget : Form
         DateTime n = DateTime.UtcNow; double dt = Math.Min(0.05, (n - last).TotalSeconds); last = n; double t = Target(), h = hover ? 1 : 0; pos += (t - pos) * Math.Min(1, dt * 11); if (Math.Abs(t - pos) < 0.004) pos = t; hot += (h - hot) * Math.Min(1, dt * 14); if (Math.Abs(h - hot) < 0.02) hot = h;
         if (note != "" && n > noteEnd) note = ""; if (hover && !down && !Bounds2.Contains(Cursor.Position)) hover = false; if (Visible) Draw(); if (!busy && note == "" && pos == t && hot == h && !hover) frame.Stop();
     }
-    Rectangle Bounds2 { get { return new Rectangle(Ax + (int)(Art.Pad * k), Ay + (int)((Art.Pad + Art.Note) * k), (int)(Art.W * k), (int)(Art.H * k)); } }
+    Rectangle Bounds2 { get { return new Rectangle(Ax + (int)(Art.Pad * k), Ay + (int)((Art.Pad + Art.Note) * k), (int)(Art.W * k), (int)((Art.H + (Lit > -2 ? Art.Bar : 0)) * k)); } }
     void Draw()
     {
         if (!IsHandleCreated) return; double sw = busy ? ((DateTime.UtcNow - sweep).TotalSeconds % 1.1) / 1.1 : -1;
-        using (Bitmap b = Art.Switch(theme, cfg, pos, hot, sw, note, k))
+        using (Bitmap b = Art.Switch(theme, cfg, pos, hot, sw, note, k, Lit))
         {
             IntPtr scr = Native.GetDC(IntPtr.Zero), dc = Native.CreateCompatibleDC(scr), bmp = b.GetHbitmap(Color.FromArgb(0)), old = Native.SelectObject(dc, bmp);
             try { Native.P at = new Native.P(Ax, Ay), size = new Native.P(b.Width, b.Height), z = new Native.P(0, 0); Native.Blend f = new Native.Blend(); f.Alpha = 255; f.Format = 1; Native.UpdateLayeredWindow(Handle, scr, ref at, ref size, dc, ref z, 0, ref f, 2); }
@@ -410,14 +425,14 @@ class Widget : Form
     }
 
     // ---- mouse: click to switch, drag to move, drop on the taskbar to dock ----
-    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { down = true; moved = false; Point p = Cursor.Position; grab = new Point(p.X - cfg.X, p.Y - cfg.Y); Capture = true; } }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { if (OnBar(e.Location)) { sliding = true; Capture = true; Slide(e.Location); return; } down = true; moved = false; Point p = Cursor.Position; grab = new Point(p.X - cfg.X, p.Y - cfg.Y); Capture = true; } }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        Point p = Cursor.Position; if (!hover) { hover = true; Run(); } if (!down || popup) return; int x = p.X - grab.X, y = p.Y - grab.Y; if (!moved && Math.Abs(x - cfg.X) + Math.Abs(y - cfg.Y) < 5) return; moved = true; cfg.X = x; cfg.Y = y; Draw();
+        Point p = Cursor.Position; if (!hover) { hover = true; Run(); } if (sliding) { Slide(e.Location); return; } if (!down || popup) return; int x = p.X - grab.X, y = p.Y - grab.Y; if (!moved && Math.Abs(x - cfg.X) + Math.Abs(y - cfg.Y) < 5) return; moved = true; cfg.X = x; cfg.Y = y; Draw();
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Right) { Native.SetForegroundWindow(inbox.Handle); menu.Show(Cursor.Position); return; } if (!down) return; down = false; Capture = false; Point p = Cursor.Position;
+        if (e.Button == MouseButtons.Right) { Native.SetForegroundWindow(inbox.Handle); menu.Show(Cursor.Position); return; } if (sliding) { sliding = false; Capture = false; return; } if (!down) return; down = false; Capture = false; Point p = Cursor.Position;
         if (!moved) { Hop(); return; } if (!Screen.FromPoint(p).WorkingArea.Contains(p)) { Place(); Dock(true); return; } Place(); cfg.Save(); Draw(); Layer();
     }
 
@@ -495,11 +510,11 @@ static class Program
         {
             using (Graphics g = Graphics.FromImage(m)) using (Font f = new Font("Segoe UI Semibold", 17, GraphicsUnit.Pixel))
             {
-                g.TextRenderingHint = TextRenderingHint.AntiAlias; g.Clear(Color.FromArgb(38, 36, 46)); for (int i = 0; i < n; i++) using (Bitmap b = Art.Switch(Theme.All[i], s, i % 2, 0, -1, "", k)) { int x = i % 3 * cw + (cw - b.Width) / 2, y = i / 3 * ch; g.DrawImage(b, x, y - 38, b.Width, b.Height); g.DrawString(Theme.All[i].Name, f, Brushes.Gainsboro, x + 16, y + 112); }
+                g.TextRenderingHint = TextRenderingHint.AntiAlias; g.Clear(Color.FromArgb(38, 36, 46)); for (int i = 0; i < n; i++) using (Bitmap b = Art.Switch(Theme.All[i], s, i % 2, 0, -1, "", k, -2)) { int x = i % 3 * cw + (cw - b.Width) / 2, y = i / 3 * ch; g.DrawImage(b, x, y - 38, b.Width, b.Height); g.DrawString(Theme.All[i].Name, f, Brushes.Gainsboro, x + 16, y + 112); }
             }
             m.Save(Path.Combine(dir, "themes.png"), ImageFormat.Png);
         }
-        using (Bitmap m = new Bitmap(760, 170)) { using (Graphics g = Graphics.FromImage(m)) { g.Clear(Color.FromArgb(38, 36, 46)); using (Bitmap a = Art.Switch(Theme.All[0], s, 0, 0, -1, "", k)) using (Bitmap b = Art.Switch(Theme.All[0], s, 1, 1, -1, "On Desktop", k)) { g.DrawImage(a, 18, 10, a.Width, a.Height); g.DrawImage(b, 398, 10, b.Width, b.Height); } } m.Save(Path.Combine(dir, "switch.png"), ImageFormat.Png); }
+        using (Bitmap m = new Bitmap(760, 226)) { using (Graphics g = Graphics.FromImage(m)) { g.Clear(Color.FromArgb(38, 36, 46)); using (Bitmap a = Art.Switch(Theme.All[0], s, 0, 0, -1, "", k, 40)) using (Bitmap b = Art.Switch(Theme.All[0], s, 1, 1, -1, "On Desktop", k, 75)) { g.DrawImage(a, 18, 10, a.Width, a.Height); g.DrawImage(b, 398, 10, b.Width, b.Height); } } m.Save(Path.Combine(dir, "switch.png"), ImageFormat.Png); }
         int[] z = { 16, 24, 32, 48, 256 }; using (FileStream o = File.Create(Path.Combine(dir, "app.ico"))) using (BinaryWriter w = new BinaryWriter(o))
         {
             List<byte[]> l = new List<byte[]>(); foreach (int q in z) using (Bitmap b = Art.IconArt(Theme.All[0].A, q)) using (MemoryStream t = new MemoryStream()) { b.Save(t, ImageFormat.Png); l.Add(t.ToArray()); }

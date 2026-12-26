@@ -55,6 +55,7 @@ If the wrong screen is picked, choose the right one under **Shared monitor**. A 
 
 Change the brightness of the shared screen while this computer has it:
 
+- **Click** the tray icon and drag the slider under the switch.
 - **Right-click** the tray icon and pick a level under **Brightness**.
 - **Scroll the mouse wheel** over the switch, 5% per step.
 - **From a command:**
@@ -66,7 +67,7 @@ Change the brightness of the shared screen while this computer has it:
 
 The exit code is 0 if it worked, 1 if the screen is not here or did not answer, and 2 for a wrong number.
 
-This uses DDC/CI over the display cable, so the screen must support it. If it does not, the menu item is gray and switching still works. There is no power-off button: the monitor this was built on accepts that command and ignores it.
+This uses DDC/CI over the display cable, so the screen must support it. If it does not, the slider is hidden, the menu item is gray, and switching still works. There is no power-off button: the monitor this was built on accepts that command and ignores it.
 
 ## Themes
 
