@@ -36,7 +36,7 @@ It builds the program on your computer with the compiler that comes with Windows
 ## Use it
 
 - **Click the tray icon** to pop up the switch, then click the switch. It hides again by itself.
-- **Right-click** for themes, size, the shared monitor, and starting with Windows.
+- **Right-click** for brightness, themes, size, the shared monitor, and starting with Windows.
 - Windows may hide new icons under the **^** arrow. Drag the icon out to keep it visible.
 
 Set it up once per computer:
@@ -50,6 +50,23 @@ $app = "$env:LOCALAPPDATA\OpenDisplayHop\OpenDisplayHop.exe"
 The left side and first color belong to computer A, the right side and second color to computer B.
 
 If the wrong screen is picked, choose the right one under **Shared monitor**. A display can report a different ID on each of its ports, so you can tick more than one.
+
+## Brightness
+
+Change the brightness of the shared screen while this computer has it:
+
+- **Right-click** the tray icon and pick a level under **Brightness**.
+- **Scroll the mouse wheel** over the switch, 5% per step.
+- **From a command:**
+
+```powershell
+(& $app brightness | Out-String).Trim()   # prints the current percent
+& $app brightness 40                      # sets it, 0 to 100
+```
+
+The exit code is 0 if it worked, 1 if the screen is not here or did not answer, and 2 for a wrong number.
+
+This uses DDC/CI over the display cable, so the screen must support it. If it does not, the menu item is gray and switching still works. There is no power-off button: the monitor this was built on accepts that command and ignores it.
 
 ## Themes
 

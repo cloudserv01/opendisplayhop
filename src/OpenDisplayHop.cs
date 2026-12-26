@@ -19,8 +19,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("OpenDisplayHop")]
 [assembly: AssemblyProduct("OpenDisplayHop")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Native
 {
@@ -58,6 +58,8 @@ static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettingsEx(string dev, IntPtr m, IntPtr h, uint f, IntPtr l);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, IntPtr r);
+    [DllImport("dxva2.dll")] public static extern bool GetVCPFeatureAndVCPFeatureReply(IntPtr h, byte code, out uint type, out uint now, out uint max);
+    [DllImport("dxva2.dll")] public static extern bool SetVCPFeature(IntPtr h, byte code, uint v);
     [DllImport("dxva2.dll")] public static extern bool DestroyPhysicalMonitor(IntPtr h);
 }
 
@@ -102,6 +104,27 @@ static class Shared
         }, IntPtr.Zero);
         return got;
     }
+
+    // Brightness of the shared monitor in percent, over the display cable (DDC/CI code 0x10). Pass -1 to only read it.
+    // Returns the value the monitor reports afterwards, or -1 if it does not answer. It can take a moment, so keep it off the window thread.
+    static readonly object cable = new object();
+    public static int Bright(string id, int set)
+    {
+        int got = -1; if (id == "") return got; lock (cable) Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref Native.R r, IntPtr d)
+        {
+            Native.MonInfo i = new Native.MonInfo(); i.Size = Marshal.SizeOf(typeof(Native.MonInfo)); if (!Native.GetMonitorInfo(m, ref i)) return true; bool ours = false; foreach (Found f in Monitors()) if (f.Used && f.Dev == i.Dev && Same(f, id)) ours = true; if (!ours) return true;
+            uint n; if (!Native.GetNumberOfPhysicalMonitorsFromHMONITOR(m, out n) || n == 0) return true; Native.Phys[] a = new Native.Phys[n]; if (!Native.GetPhysicalMonitorsFromHMONITOR(m, n, a)) return true;
+            foreach (Native.Phys p in a) { if (got < 0) got = Level(p.H, set); Native.DestroyPhysicalMonitor(p.H); } return true;
+        }, IntPtr.Zero);
+        return got;
+    }
+    static int Level(IntPtr h, int set)
+    {
+        uint now, max; if (!Read(h, out now, out max)) return -1;
+        if (set >= 0) { if (!Native.SetVCPFeature(h, 0x10, (uint)Math.Round(Math.Min(100, set) * max / 100.0))) return -1; Thread.Sleep(60); if (!Read(h, out now, out max)) return -1; }
+        return (int)Math.Round(now * 100.0 / max);
+    }
+    static bool Read(IntPtr h, out uint now, out uint max) { uint type; now = max = 0; for (int i = 0; i < 3; i++) { if (Native.GetVCPFeatureAndVCPFeatureReply(h, 0x10, out type, out now, out max) && max > 0) return true; Thread.Sleep(60); } return false; }
 
     static Native.DevMode New() { Native.DevMode m = new Native.DevMode(); m.Size = (short)Marshal.SizeOf(typeof(Native.DevMode)); return m; }
     // "width,height,rate,x,y" of the monitor while it is in use, or null
@@ -255,7 +278,7 @@ class Widget : Form
     {
         cfg = s; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; Text = "OpenDisplayHop"; theme = Theme.Find(s);
         IntPtr dc = Native.GetDC(IntPtr.Zero); dpi = Native.GetDeviceCaps(dc, 88) / 96f; Native.ReleaseDC(IntPtr.Zero, dc); k = dpi * s.Size / 100f;
-        inbox = new Inbox(msg, Command); menu.Opening += delegate { BuildMenu(); }; tray.ContextMenuStrip = menu; tray.MouseClick += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { if (cfg.Docked) Pop(); else Dock(true); } };
+        inbox = new Inbox(msg, Command); menu.Opening += delegate { BuildMenu(); Light(-1); }; tray.ContextMenuStrip = menu; tray.MouseClick += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { if (cfg.Docked) Pop(); else Dock(true); } };
         menu.BackColor = Color.FromArgb(28, 26, 34); menu.ForeColor = Color.White; menu.Renderer = new Dark(); menu.ShowImageMargin = true;
         away.Interval = 100; away.Tick += delegate { Away(); }; frame.Interval = 16; frame.Tick += delegate { Step(); }; poll.Interval = 1500; poll.Tick += delegate { Check(); }; SystemEvents.DisplaySettingsChanged += Changed;
         here = Shared.Here(cfg.Monitor); pos = Target(); SetTray(); tray.Visible = true; poll.Start(); if (cfg.Monitor == "") Learn();
@@ -272,7 +295,7 @@ class Widget : Form
     string Mine { get { return cfg.Side == "b" ? cfg.NameB : cfg.NameA; } }
 
     void Changed(object o, EventArgs e) { if (IsHandleCreated) BeginInvoke((MethodInvoker)delegate { Check(); Place(); Draw(); if (cfg.Monitor == "") Learn(); }); }
-    void Check() { bool h = Shared.Here(cfg.Monitor); if (h && !busy) { string m = Shared.Mode(cfg.Monitor); if (m != null && (m != cfg.Mode || cfg.Away)) { cfg.Mode = m; cfg.Away = false; cfg.Save(); } else if (m == null && (!here || cfg.Away)) Shared.Attach(cfg.Monitor, cfg.Mode); } if (h == here) { if (Visible) Layer(); return; } here = h; SetTray(); if (!busy) Say("On " + (OnB ? cfg.NameB : cfg.NameA), 3); Run(); }
+    void Check() { bool h = Shared.Here(cfg.Monitor); if (h && !busy) { string m = Shared.Mode(cfg.Monitor); if (m != null && (m != cfg.Mode || cfg.Away)) { cfg.Mode = m; cfg.Away = false; cfg.Save(); } else if (m == null && (!here || cfg.Away)) Shared.Attach(cfg.Monitor, cfg.Mode); } if (h == here) { if (Visible) Layer(); return; } here = h; bright = -1; Light(-1); SetTray(); if (!busy) Say("On " + (OnB ? cfg.NameB : cfg.NameA), 3); Run(); }
     void Learn()
     {
         ThreadPool.QueueUserWorkItem(delegate
@@ -307,7 +330,7 @@ class Widget : Form
                 end = other + " did not answer"; RunCommand(helper);
                 for (int i = 0; i < 160; i++) { if (Shared.Here(id)) { Thread.Sleep(700); Shared.Attach(id, mode); end = "On " + mine; break; } Thread.Sleep(250); }
             }
-            try { BeginInvoke((MethodInvoker)delegate { busy = false; here = Shared.Here(cfg.Monitor); SetTray(); Say(end, 5); Run(); }); } catch (InvalidOperationException) { }
+            try { BeginInvoke((MethodInvoker)delegate { busy = false; here = Shared.Here(cfg.Monitor); Light(-1); SetTray(); Say(end, 5); Run(); }); } catch (InvalidOperationException) { }
         });
     }
     // Optional commands from settings.ini, for displays that do not accept input commands or that need the other computer's help.
@@ -315,7 +338,23 @@ class Widget : Form
     {
         try { ProcessStartInfo p = new ProcessStartInfo("cmd.exe", "/d /s /c \"" + s + "\""); p.CreateNoWindow = true; p.UseShellExecute = false; using (Process r = Process.Start(p)) return r.WaitForExit(60000) && r.ExitCode == 0; } catch (System.ComponentModel.Win32Exception) { return false; }
     }
-    void Command(int c) { if (c == 1) Quit(); else if (c == 2) Dock(false); else if (c == 3) Dock(true); else if (c == 4) Hop(); else if (c == 5) { Settings s = Settings.Load(); cfg = s; Restyle(); if (cfg.Monitor == "") Learn(); } }
+
+    // ---- brightness ----
+    int bright = -1, want = -1; bool lighting;
+    // Sets the brightness, or only reads it with -1. Fast changes are combined, so the wheel stays smooth.
+    public void Light(int p)
+    {
+        if (busy || !here) return; if (p >= 0) { want = Math.Min(100, p); bright = want; Say("Brightness " + want + "%", 2); } if (lighting) return;
+        lighting = true; int set = want; want = -1; string id = cfg.Monitor;
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            int got = Shared.Bright(id, set);
+            try { BeginInvoke((MethodInvoker)delegate { lighting = false; if (want >= 0) { int w = want; Light(w); return; } bright = got; if (set >= 0 && got < 0) Say("The monitor did not answer", 4); }); } catch (InvalidOperationException) { }
+        });
+    }
+    protected override void OnMouseWheel(MouseEventArgs e) { if (e.Delta == 0) return; if (bright < 0) Light(-1); else Light(Math.Max(0, bright + (e.Delta > 0 ? 5 : -5))); }
+
+    void Command(int c) { if (c == 1) Quit(); else if (c == 2) Dock(false); else if (c == 3) Dock(true); else if (c == 4) Hop(); else if (c == 5) { Settings s = Settings.Load(); cfg = s; Restyle(); if (cfg.Monitor == "") Learn(); } else if (c == 6) Light(-1); }
     void Restyle() { theme = Theme.Find(cfg); k = dpi * cfg.Size / 100f; here = Shared.Here(cfg.Monitor); SetTray(); Place(); Dock(cfg.Docked); Layer(); Run(); }
     void Quit() { cfg.Save(); poll.Stop(); frame.Stop(); tray.Visible = false; SystemEvents.DisplaySettingsChanged -= Changed; Application.Exit(); }
     public new void Dock(bool on) { cfg.Docked = on; cfg.Save(); popup = false; away.Stop(); if (on) Hide(); else { if (!Visible) Show(); Place(); Draw(); Layer(); } }
@@ -388,12 +427,14 @@ class Widget : Form
     {
         for (int i = menu.Items.Count - 1; i >= 0; i--) menu.Items[i].Dispose(); menu.Items.Clear();
         ToolStripMenuItem go = Item("Switch to " + (OnB ? cfg.NameA : cfg.NameB), false, delegate { Hop(); }); go.Font = new Font(menu.Font, FontStyle.Bold); go.Enabled = !busy; menu.Items.Add(go); menu.Items.Add(new ToolStripSeparator());
+        ToolStripMenuItem br = Item(!here ? "Brightness (monitor is on " + Other + ")" : bright < 0 ? "Brightness (no answer from monitor)" : "Brightness: " + bright + "%", false, null); br.Enabled = here && !busy && bright >= 0;
+        if (br.Enabled) foreach (int q in new int[] { 100, 75, 50, 30, 15, 0 }) { int v0 = q; br.DropDownItems.Add(Item(q + "%", bright == q, delegate { Light(v0); })); } menu.Items.Add(br);
         ToolStripMenuItem th = Item("Themes", false, null); foreach (Theme t in Theme.All) { string id = t.Id; ToolStripMenuItem i = Item(t.Name, cfg.Theme == id, delegate { cfg.Theme = id; Save(); }); if (!i.Checked) i.Image = Art.Pair(t, 16); th.DropDownItems.Add(i); }
         th.DropDownItems.Add(new ToolStripSeparator()); th.DropDownItems.Add(Item("Pick color for " + cfg.NameA + "...", false, delegate { Pick(true); })); th.DropDownItems.Add(Item("Pick color for " + cfg.NameB + "...", false, delegate { Pick(false); })); menu.Items.Add(th);
         ToolStripMenuItem sz = Item("Size", false, null); string[] n = { "Small", "Medium", "Large" }; int[] v = { 80, 100, 130 }; for (int j = 0; j < 3; j++) { int q = v[j]; sz.DropDownItems.Add(Item(n[j], cfg.Size == q, delegate { cfg.Size = q; Save(); })); } menu.Items.Add(sz);
         ToolStripMenuItem me = Item("This computer is", false, null); me.DropDownItems.Add(Item(cfg.NameA, cfg.Side != "b", delegate { cfg.Side = "a"; Save(); })); me.DropDownItems.Add(Item(cfg.NameB, cfg.Side == "b", delegate { cfg.Side = "b"; Save(); })); menu.Items.Add(me);
         ToolStripMenuItem mo = Item("Shared monitor", false, null); foreach (string[] q in Shared.List()) { string id = q[0]; mo.DropDownItems.Add(Item(q[1], Shared.Has(cfg.Monitor, id), delegate { cfg.Monitor = Shared.Turn(cfg.Monitor, id); Save(); })); } menu.Items.Add(mo);
-        foreach (ToolStripMenuItem d in new ToolStripMenuItem[] { th, sz, me, mo }) { ((ToolStripDropDownMenu)d.DropDown).BackColor = menu.BackColor; d.DropDown.Renderer = menu.Renderer; }
+        foreach (ToolStripMenuItem d in new ToolStripMenuItem[] { br, th, sz, me, mo }) { ((ToolStripDropDownMenu)d.DropDown).BackColor = menu.BackColor; d.DropDown.Renderer = menu.Renderer; }
         menu.Items.Add(Item("Keep on top", cfg.Top, delegate { cfg.Top = !cfg.Top; Save(); })); menu.Items.Add(Item("Start with Windows", Program.GetAuto(), delegate { Program.SetAuto(!Program.GetAuto()); })); menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item(cfg.Docked ? "Keep on desktop" : "Dock to tray", false, delegate { Dock(!cfg.Docked); })); menu.Items.Add(Item("Exit", false, delegate { Quit(); }));
     }
@@ -426,7 +467,14 @@ static class Program
         string a = args.Length > 0 ? args[0].ToLowerInvariant().TrimStart('-', '/') : "";
         if (a == "render") { Render(args.Length > 1 ? args[1] : "."); return 0; }
         if (a == "autostart") { SetAuto(args.Length < 2 || args[1] != "off"); return 0; }
-        uint msg = Native.RegisterWindowMessage("OpenDisplayHop.Command.1"); int c = Array.IndexOf(new string[] { "stop", "show", "dock", "switch", "set" }, a) + 1;
+        uint msg = Native.RegisterWindowMessage("OpenDisplayHop.Command.1");
+        // "brightness" prints the current percent, "brightness 40" sets it. Exit code 1: the monitor is not here or did not answer.
+        if (a == "brightness")
+        {
+            int v = -1; if (args.Length > 1 && (!int.TryParse(args[1].TrimEnd('%'), NumberStyles.None, CultureInfo.InvariantCulture, out v) || v > 100)) return 2;
+            string id = Settings.Load().Monitor; if (id == "") id = Shared.Learn(); int got = Shared.Bright(id, v); if (got < 0) return 1; Console.WriteLine(got); IntPtr w = Native.FindWindow(null, Inbox.Name); if (w != IntPtr.Zero) Native.PostMessage(w, msg, new IntPtr(6), IntPtr.Zero); return 0;
+        }
+        int c = Array.IndexOf(new string[] { "stop", "show", "dock", "switch", "set" }, a) + 1;
         if (c == 5) { Settings s = Settings.Load(); for (int i = 1; i < args.Length; i++) { int e = args[i].IndexOf('='); if (e < 1 || !s.Put(args[i].Substring(0, e), args[i].Substring(e + 1))) return 2; } s.Save(); }
         bool first; using (Mutex m = new Mutex(true, "Local\\OpenDisplayHop.One", out first))
         {
@@ -434,7 +482,7 @@ static class Program
             if (c == 1 || c == 3 || c == 5) return 0;
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException); Application.ThreadException += delegate(object o, ThreadExceptionEventArgs e) { try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "opendisplayhop-errors.txt"), DateTime.Now.ToString("s") + " " + e.Exception + "\r\n"); } catch (IOException) { } };
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Settings cfg = Settings.Load();
-            using (Widget w = new Widget(cfg, msg)) { IntPtr h = w.Handle; if (!cfg.Docked) w.Show(); if (c == 4) w.Hop(); Application.Run(); GC.KeepAlive(h); }
+            using (Widget w = new Widget(cfg, msg)) { IntPtr h = w.Handle; w.Light(-1); if (!cfg.Docked) w.Show(); if (c == 4) w.Hop(); Application.Run(); GC.KeepAlive(h); }
         }
         return 0;
     }
